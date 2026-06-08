@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: superapp
+  name: superapp
+  namespace: dev                  # make sure this is set for your dev deployment
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: superapp
+  strategy: {}
+  template:
+    metadata:
+      labels:
+        app: superapp
+    spec:
+      containers:
+      - image: nginx
+        name: nginx
+        resources:                # ADD HERE — same indentation level as image/name
+          requests:
+            cpu: "100m"
+            memory: 64Mi
+          limits:
+            cpu: "200m"
+            memory: 128Mi
+        volumeMounts:
+          - mountPath: "/usr/share/nginx/html"
+            name: nfs-storage
+      volumes:
+        - name: nfs-storage
+          persistentVolumeClaim:
+            claimName: nfs-pvc

@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: superapp
+  managedFields:
+  name: superapp
+  namespace: default
+spec:
+  ports:
+  - nodePort: 30001
+    port: 80
+    protocol: TCP
+  selector:
+    app: superapp
+  type: NodePort

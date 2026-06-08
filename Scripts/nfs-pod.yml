@@ -1,0 +1,78 @@
+# ============================================================
+# 1. PersistentVolume — points to your NFS share
+# ============================================================
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: nfs-pv
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadWriteMany           # key difference vs hostPath — all pods can mount simultaneously
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  nfs:
+    server: localhost   
+    path: /srv/nfs/demo
+
+---
+# ============================================================
+# 2. PersistentVolumeClaim — what the Deployment binds to
+# ============================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nfs-pvc
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 1Gi
+  storageClassName: ""    
+
+---
+# ============================================================
+# 3. Deployment — same as before, just updated claimName
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pv-pod-nfs
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: pv-pod-nfs
+  template:
+    metadata:
+      labels:
+        app: pv-pod-nfs
+    spec:
+      containers:
+        - name: pv-container
+          image: nginx
+          ports:
+            - containerPort: 80
+              name: "http-server"
+          volumeMounts:
+            - mountPath: "/usr/share/nginx/html"
+              name: nfs-storage
+      volumes:
+        - name: nfs-storage
+          persistentVolumeClaim:
+            claimName: nfs-pvc  # CHANGED: points to NFS-backed PVC
+---
+apiVersion: v1                # ADDED
+kind: Service                 # ADDED
+metadata:                     # ADDED
+  name: pv-pod-svc          # ADDED
+spec:                         # ADDED
+  type: NodePort              # ADDED
+  selector:                   # ADDED
+    app: pv-pod-nfs             # ADDED
+  ports:                      # ADDED
+    - port: 80                # ADDED
+      targetPort: 80          # ADDED
+      nodePort: 30080         # ADDED: access via <NodeIP>:30080

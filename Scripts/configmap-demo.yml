@@ -1,0 +1,417 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dev
+
+---
+# ============================================================
+# 1. ConfigMap — all non-sensitive database config in one place
+# ============================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-config
+  namespace: dev
+data:
+  DB_HOST: mysql-svc       # points to the Service name below
+  DB_PORT: "3306"
+  DB_NAME: myappdb
+  DB_USER: appuser
+
+---
+# ============================================================
+# 2. MySQL Deployment — consumes the ConfigMap
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql
+  namespace: dev
+  labels:
+    app: mysql
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          ports:
+            - containerPort: 3306
+          env:
+            # Pull individual values from the ConfigMap
+            - name: MYSQL_DATABASE
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_NAME
+            - name: MYSQL_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_USER
+            # NOTE: In a real deployment this would be a Secret, not hardcoded
+            # We'll cover that in the Secrets lab
+            - name: MYSQL_PASSWORD
+              value: "demopassword"
+            - name: MYSQL_ROOT_PASSWORD
+              value: "rootpassword"
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"
+
+---
+# ============================================================
+# 3. MySQL Service — gives the webapp a stable DNS name (mysql-svc)
+# ============================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-svc
+  namespace: dev
+spec:
+  selector:
+    app: mysql
+  ports:
+    - port: 3306
+      targetPort: 3306
+  type: ClusterIP
+
+---
+# ============================================================
+# 4. Web App Deployment — uses envFrom to load ALL ConfigMap
+#    keys as environment variables in one shot
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webapp
+  namespace: dev
+  labels:
+    app: webapp
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: webapp
+  template:
+    metadata:
+      labels:
+        app: webapp
+    spec:
+      containers:
+        - name: webapp
+          image: nginx          # swap for your real app image
+          ports:
+            - containerPort: 80
+          # envFrom loads every key in the ConfigMap as an env var
+          # DB_HOST, DB_PORT, DB_NAME, DB_USER all become available
+          envFrom:
+            - configMapRef:
+                name: db-config
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "200m"
+              memory: "128Mi"
+
+---
+# ============================================================
+# 5. Web App Service — NodePort for easy demo access
+# ============================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: webapp-svc
+  namespace: dev
+spec:
+  type: NodePort
+  selector:
+    app: webapp
+  ports:
+    - port: 80
+      targetPort: 80
+      nodePort: 30081
+EOF
+
+cat <<EOF >update.yaml
+# ============================================================
+# ConfigMap Demo — MySQL + Web App
+# ============================================================
+# Teaching flow:
+#   1. Apply everything — show app running with config from ConfigMap
+#   2. kubectl describe configmap db-config — show the values
+#   3. kubectl edit configmap db-config — change DB_NAME
+#   4. kubectl rollout restart deployment/webapp — show new config picked up
+#   5. Transition: "but the password is visible — enter Secrets"
+#
+# Deploy:
+#   kubectl apply -f configmap-demo.yaml -n dev
+#
+# Access:
+#   kubectl port-forward svc/webapp-svc 8080:80 -n dev
+#   Then open http://localhost:8080
+# ============================================================
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dev
+
+---
+# ============================================================
+# 1. ConfigMap — all non-sensitive database config in one place
+# ============================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-config
+  namespace: dev
+data:
+  DB_HOST: mysql-svc       # points to the Service name below
+  DB_PORT: "3306"
+  DB_NAME: myappdb
+  DB_USER: appuser
+
+---
+# ============================================================
+# 2. MySQL Deployment — consumes the ConfigMap
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql
+  namespace: dev
+  labels:
+    app: mysql
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          ports:
+            - containerPort: 3306
+          env:
+            # Pull individual values from the ConfigMap
+            - name: MYSQL_DATABASE
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_NAME
+            - name: MYSQL_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_USER
+            # NOTE: In a real deployment this would be a Secret, not hardcoded
+            # We'll cover that in the Secrets lab
+            - name: MYSQL_PASSWORD
+              value: "demopassword"
+            - name: MYSQL_ROOT_PASSWORD
+              value: "rootpassword"
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"
+
+---
+# ============================================================
+# 3. MySQL Service — gives the webapp a stable DNS name (mysql-svc)
+# ============================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-svc
+  namespace: dev
+spec:
+  selector:
+    app: mysql
+  ports:
+    - port: 3306
+      targetPort: 3306
+  type: ClusterIP
+
+---
+# ============================================================
+# 4. Web App Deployment — uses envFrom to load ALL ConfigMap
+#    keys as environment variables in one shot
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webapp
+  namespace: dev
+  labels:
+    app: webapp
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: webapp
+  template:
+    metadata:
+      labels:
+        app: webapp
+    spec:
+      containers:
+        - name: webapp
+          image: nginx          # swap for your real app image
+          ports:
+            - containerPort: 80
+          # envFrom loads every key in the ConfigMap as an env var
+          # DB_HOST, DB_PORT, DB_NAME, DB_USER all become available
+          envFrom:
+            - configMapRef:
+                name: db-config
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "200m"
+              memory: "128Mi"
+
+---
+# ============================================================
+# 5. Web App Service — NodePort for easy demo access
+# ============================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: webapp-svc
+  namespace: dev
+spec:
+  type: NodePort
+  selector:
+    app: webapp
+  ports:
+    - port: 80
+      targetPort: 80
+      nodePort: 30081
+
+# ============================================================
+# SECRETS DEMO
+# ============================================================
+# Teaching flow:
+#   1. Point to the hardcoded password in the MySQL deployment above
+#      — "this is plain text in your YAML and in your git repo"
+#   2. kubectl describe configmap db-config — password not there, but
+#      the original deployment had it hardcoded — show that YAML
+#   3. Apply the Secret below, then show it is base64 encoded not encrypted:
+#      kubectl get secret db-secret -o yaml
+#   4. Decode it live to make the point — it is NOT encryption:
+#      kubectl get secret db-secret -o jsonpath='{.data.DB_PASSWORD}' | base64 -d
+#   5. Apply the updated MySQL deployment — now uses secretKeyRef
+#   6. kubectl describe pod <mysql-pod> — password env var is REDACTED
+#      Kubernetes hides Secret values in describe output
+#   7. Transition: "for production use a proper secret store —
+#      Vault, AWS Secrets Manager, Azure Key Vault — not base64 in etcd"
+# ============================================================
+
+---
+# ============================================================
+# 6. Secret — sensitive values live here, not in the ConfigMap
+#
+#    Values must be base64 encoded:
+#      echo -n "demopassword" | base64   -> ZGVtb3Bhc3N3b3Jk
+#      echo -n "rootpassword" | base64   -> cm9vdHBhc3N3b3Jk
+#
+#    Or create imperatively (Kubernetes encodes automatically):
+#      kubectl create secret generic db-secret \
+#        --from-literal=DB_PASSWORD=demopassword \
+#        --from-literal=DB_ROOT_PASSWORD=rootpassword \
+#        -n dev
+# ============================================================
+apiVersion: v1
+kind: Secret
+metadata:
+  name: db-secret
+  namespace: dev
+type: Opaque
+data:
+  # base64 encoded — NOT encrypted, just encoded
+  DB_PASSWORD: ZGVtb3Bhc3N3b3Jk
+  DB_ROOT_PASSWORD: cm9vdHBhc3N3b3Jk
+
+---
+# ============================================================
+# 7. MySQL Deployment (updated) — passwords now come from the
+#    Secret via secretKeyRef instead of hardcoded values.
+#    Apply this to replace the original MySQL deployment.
+#    Point out: only two lines changed per password.
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql
+  namespace: dev
+  labels:
+    app: mysql
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          ports:
+            - containerPort: 3306
+          env:
+            # Non-sensitive config still from ConfigMap
+            - name: MYSQL_DATABASE
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_NAME
+            - name: MYSQL_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_USER
+            # CHANGED: sensitive values now from Secret, not hardcoded
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_PASSWORD
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_ROOT_PASSWORD
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"

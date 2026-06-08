@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: dev-quota
+  namespace: devd
+spec:
+  hard:
+    # Compute
+    requests.cpu: "1"
+    requests.memory: 512Mi
+    limits.cpu: "2"
+    limits.memory: 1Gi
+
+    # Object count
+    pods: "5"
+    services: "3"
+    persistentvolumeclaims: "2"
