@@ -1,0 +1,84 @@
+# StatefulSet: unlike a Deployment, each replica gets a stable name
+# (postgres-0, postgres-1, ...) and its own PersistentVolumeClaim that
+# follows it around. We only run 1 replica here (Postgres isn't a
+# clustered app), but it's the right primitive for "a pod with its own disk".
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_NAME
+            - name: POSTGRES_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_PASSWORD
+          volumeMounts:
+            # subPath here puts Postgres's data in a subfolder of the volume
+            # rather than at its root, which avoids Postgres complaining
+            # about a non-empty root directory (e.g. lost+found) on some
+            # storage classes.
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+              subPath: pgdata
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "labuser"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "labuser"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+  # This is what actually creates the PVC. Kubernetes provisions one
+  # automatically per replica: postgres-data-postgres-0.
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+# Headless Service (clusterIP: None): gives postgres-0 a stable DNS name
+# (postgres-0.postgres) instead of load-balancing across replicas, which is
+# the standard pattern for StatefulSets. The backend just connects to
+# "postgres" since there's only one replica.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  clusterIP: None
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432

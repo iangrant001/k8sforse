@@ -1,0 +1,59 @@
+# Job: runs once to completion, then stops (unlike a Deployment, which
+# keeps its pods running forever). Here it creates the `messages` table
+# and inserts one row so /api/message has something to return.
+#
+# It uses `pg_isready` in a retry loop rather than an initContainer,
+# since a Job's own backoffLimit already gives it retries for free.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-seed
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: db-seed
+          image: postgres:16-alpine
+          env:
+            - name: DB_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_HOST
+            - name: DB_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_PORT
+            - name: DB_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_NAME
+            - name: DB_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_PASSWORD
+          command: ["sh", "-c"]
+          args:
+            - |
+              until pg_isready -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER"; do
+                echo "waiting for postgres...";
+                sleep 2;
+              done
+              PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -c "
+                CREATE TABLE IF NOT EXISTS messages (
+                  id SERIAL PRIMARY KEY,
+                  text TEXT NOT NULL,
+                  created_at TIMESTAMP DEFAULT now()
+                );
+                INSERT INTO messages (text) VALUES ('Hello from the Kubernetes lab seed Job!');
+              "

@@ -1,0 +1,209 @@
+# ConfigMap holding the backend's entire source file. The Deployment below
+# mounts this single key into the container as /app/app.py using `subPath`,
+# which is the reliable way to drop one file into a container without
+# taking over the whole directory it lives in.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-code
+data:
+  app.py: |
+    import os
+    import socket
+    from datetime import datetime
+
+    from flask import Flask, jsonify, request
+    import psycopg2
+
+    app = Flask(__name__)
+    # No CORS needed: the frontend's nginx proxies /api/* to this Service
+    # internally, so browser requests are always same-origin.
+
+    DB_HOST = os.environ.get("DB_HOST", "postgres")
+    DB_PORT = os.environ.get("DB_PORT", "5432")
+    DB_NAME = os.environ.get("DB_NAME", "labdb")
+    DB_USER = os.environ.get("DB_USER", "labuser")
+    DB_PASSWORD = os.environ.get("DB_PASSWORD", "")
+
+
+    def get_connection():
+        return psycopg2.connect(
+            host=DB_HOST,
+            port=DB_PORT,
+            dbname=DB_NAME,
+            user=DB_USER,
+            password=DB_PASSWORD,
+            connect_timeout=5,
+        )
+
+
+    @app.route("/api/health")
+    def health():
+        result = {
+            "status": "ok",
+            "pod": socket.gethostname(),
+            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "database": {"connected": False, "version": None},
+        }
+        try:
+            conn = get_connection()
+            cur = conn.cursor()
+            cur.execute("SELECT version();")
+            result["database"]["connected"] = True
+            result["database"]["version"] = cur.fetchone()[0]
+            cur.close()
+            conn.close()
+        except Exception as exc:
+            result["status"] = "degraded"
+            result["database"]["error"] = str(exc)
+        return jsonify(result)
+
+
+    # Message board: GET lists the most recent rows, POST inserts one.
+    # This is the write path students use to see data persist on the PVC
+    # across pod restarts.
+    @app.route("/api/messages", methods=["GET"])
+    def list_messages():
+        try:
+            conn = get_connection()
+            cur = conn.cursor()
+            cur.execute("SELECT id, text, created_at FROM messages ORDER BY id DESC LIMIT 20;")
+            rows = cur.fetchall()
+            cur.close()
+            conn.close()
+            return jsonify([
+                {"id": r[0], "text": r[1], "created_at": r[2].isoformat()}
+                for r in rows
+            ])
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
+
+
+    @app.route("/api/messages", methods=["POST"])
+    def create_message():
+        data = request.get_json(silent=True) or {}
+        text = (data.get("text") or "").strip()[:200]
+        if not text:
+            return jsonify({"error": "text is required"}), 400
+        try:
+            conn = get_connection()
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO messages (text) VALUES (%s) RETURNING id, text, created_at;",
+                (text,),
+            )
+            row = cur.fetchone()
+            conn.commit()
+            cur.close()
+            conn.close()
+            return jsonify({
+                "id": row[0],
+                "text": row[1],
+                "created_at": row[2].isoformat(),
+                "pod": socket.gethostname(),
+            }), 201
+        except Exception as exc:
+            return jsonify({"error": str(exc), "pod": socket.gethostname()}), 500
+
+
+    if __name__ == "__main__":
+        app.run(host="0.0.0.0", port=8080)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      # initContainer: runs to completion before the main container starts.
+      # Here it just blocks until Postgres is accepting connections, so the
+      # Flask app doesn't crashloop while the database is still starting up.
+      initContainers:
+        - name: wait-for-db
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - >
+              until nc -z postgres 5432; do
+                echo "waiting for postgres...";
+                sleep 2;
+              done
+      containers:
+        - name: backend
+          image: python:3.11-slim
+          command: ["sh", "-c"]
+          args:
+            - pip install --no-cache-dir --quiet flask psycopg2-binary && python /app/app.py
+          ports:
+            - containerPort: 8080
+          env:
+            - name: DB_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_HOST
+            - name: DB_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_PORT
+            - name: DB_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_NAME
+            - name: DB_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: db-config
+                  key: DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_PASSWORD
+          volumeMounts:
+            - name: app-code
+              mountPath: /app/app.py
+              subPath: app.py
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            initialDelaySeconds: 45
+            periodSeconds: 10
+      volumes:
+        - name: app-code
+          configMap:
+            name: backend-code
+---
+# ClusterIP Service (the default type): only reachable from inside the
+# cluster. The frontend's nginx proxies /api/* here over the internal
+# "backend" DNS name — the browser never talks to this Service directly,
+# so it works the same regardless of how the cluster's external networking
+# is set up (Minikube, k3s, or a platform like Instruqt with its own proxy).
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+spec:
+  selector:
+    app: backend
+  ports:
+    - port: 8080
+      targetPort: 8080
