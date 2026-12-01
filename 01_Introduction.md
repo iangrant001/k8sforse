@@ -24,8 +24,8 @@ kubectl get pods -A
 # this is showing us all the parts of the cluster - we don't see these as the are in a different namespace.
 # Explain can be very useful to figure out what settings you need for your pods
 kubectl explain pods
-kubectl explain pods.spec | less
-# press q to get out of less
+kubectl explain pods.spec | more
+# press q to get out of more
 kubectl explain deployment
 ```
 ### Lets deploy a simple webserver
