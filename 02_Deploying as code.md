@@ -42,13 +42,13 @@ First let's have a look at the spec, code and then apply it. We can investigate 
 
 ```bash,nocopy,line-numbers,wrap
 #We can see what kind of network services we expose
-kubectl explain service.spec | less
+kubectl explain service.spec | more
 vi service.yaml
 kubectl apply -f service.yaml
 kubectl get svc
 kubectl describe svc superapp
 ```
-Open a browser and navigate to http://localhost:30080 (this will depend a little on if you are using k8 vanilla or using something like minikube) A bit of AI bashing will get you there. 
+Open a browser and navigate to http://<IP of your Node>:30001 (this will depend a little on if you are using k8 vanilla or using something like minikube) A bit of AI bashing will get you there. 
 
 🏁 Finish
 =========
